@@ -1,122 +1,133 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useRef, useState } from 'react';
+import MessageList from './components/MessageList';
+import InputRow from './components/InputRow';
+import DocumentChips from './components/DocumentChips';
+import { askQuestion, uploadDocument, isRefusal } from './api';
 
-function App() {
-  const [count, setCount] = useState(0)
+const NETWORK_ERROR_TEXT = "Couldn't reach the server. Check your connection and try again.";
+
+export default function App() {
+  const [messages, setMessages] = useState([]);
+  const [documents, setDocuments] = useState([]);
+  const [questionValue, setQuestionValue] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
+
+  const idCounter = useRef(0);
+  const textareaRef = useRef(null);
+  const docsRef = useRef(documents);
+
+  useEffect(() => {
+    docsRef.current = documents;
+  }, [documents]);
+
+  const genId = () => `m${idCounter.current++}`;
+
+  const patchMessage = (id, patch) => {
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  };
+
+  const handleAsk = async () => {
+    const question = questionValue.trim();
+    if (!question || asking) return;
+
+    setQuestionValue('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+
+    const pendingId = genId();
+    setMessages((prev) => [
+      ...prev,
+      { id: genId(), role: 'user', text: question },
+      { id: pendingId, role: 'assistant', status: 'pending' },
+    ]);
+    setAsking(true);
+
+    const result = await askQuestion(question);
+
+    if (result.ok) {
+      patchMessage(pendingId, {
+        status: 'done',
+        data: { ...result.data, isRefusal: isRefusal(result.data.reply) },
+      });
+    } else if (result.kind === 'network') {
+      patchMessage(pendingId, { status: 'error', errorText: NETWORK_ERROR_TEXT });
+    } else if (result.kind === 'server') {
+      patchMessage(pendingId, {
+        status: 'error',
+        errorText: 'Something went wrong on our end. Try asking again.',
+      });
+    } else {
+      patchMessage(pendingId, {
+        status: 'error',
+        errorText: result.detail || 'Something went wrong with that question. Try again.',
+      });
+    }
+
+    setAsking(false);
+    textareaRef.current?.focus();
+  };
+
+  const uploadOne = async (file) => {
+    const msgId = genId();
+    setMessages((prev) => [...prev, { id: msgId, role: 'upload', fileName: file.name, status: 'uploading' }]);
+    setUploadingCount((c) => c + 1);
+
+    const result = await uploadDocument(file);
+    setUploadingCount((c) => c - 1);
+
+    if (result.ok) {
+      const chunksStored = result.data.chunks_stored;
+      patchMessage(msgId, { status: 'success', chunksStored });
+      setDocuments((prev) => [...prev.filter((d) => d.name !== file.name), { name: file.name, chunks: chunksStored }]);
+      return;
+    }
+
+    let errorText;
+    if (result.kind === 'network') {
+      errorText = NETWORK_ERROR_TEXT;
+    } else if (result.kind === 'server') {
+      errorText = 'Something went wrong on the server. Try again.';
+    } else {
+      errorText = result.detail || 'Upload failed.';
+    }
+    patchMessage(msgId, { status: 'error', errorText });
+  };
+
+  const handleFilesSelected = async (files) => {
+    for (const file of files) {
+      const alreadyIndexed = docsRef.current.some((d) => d.name === file.name);
+      if (alreadyIndexed) {
+        const proceed = window.confirm(`Replace ${file.name}? Its existing content will be removed.`);
+        if (!proceed) continue;
+      }
+      await uploadOne(file);
+    }
+  };
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <div className="page">
+      <div className="page-inner">
+        <header className="page-header">
+          <p className="kicker">Cited answers only</p>
+          <h1>Document Q&amp;A</h1>
+          <p>Answers from your documents only</p>
+        </header>
+        <div className="panel">
+          <MessageList messages={messages} />
+          <InputRow
+            ref={textareaRef}
+            value={questionValue}
+            onChange={setQuestionValue}
+            onSubmit={handleAsk}
+            asking={asking}
+            uploadBusy={uploadingCount > 0}
+            onFilesSelected={handleFilesSelected}
+          />
+          <DocumentChips documents={documents} />
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      </div>
+    </div>
+  );
 }
-
-export default App
