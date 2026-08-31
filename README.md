@@ -15,8 +15,9 @@ npm run dev
 ```
 
 `VITE_API_BASE_URL` must point at a running instance of the backend (see
-`/docs` on that server for the live API surface). The app talks to `/ask` and
-`/documents`; `/search` exists on the backend but isn't used by this UI.
+`/docs` on that server for the live API surface). The app talks to `POST /ask`,
+`POST /documents`, `GET /documents`, and `DELETE /documents/{name}`; `/search`
+exists on the backend but isn't used by this UI.
 
 ## Building
 
@@ -49,20 +50,23 @@ does not (and should not) proxy around it.
   period.
 - `POST /documents` — multipart upload, field name `file`. `400` responses
   return `{ "detail": "..." }` and that string is shown to the user verbatim.
-- `GET /search` — exists on the backend, not used by this UI (v1 doesn't need
-  retrieval-only search).
+- `GET /documents` — returns a **bare array** of `{ document_name, chunk_count }`,
+  sorted by name. The list is **global** (every document in the index, regardless
+  of who uploaded it), so the UI copy avoids possessives — "Indexed documents",
+  not "your documents". The chip row is fetched on mount and refetched after
+  every successful upload and delete; it is never patched optimistically.
+- `DELETE /documents/{name}` — name is URL-encoded in the path. `200` returns
+  `{ deleted, chunks_deleted }`; `404` (`{ "detail": "Document not found" }`)
+  is treated as "already gone" — the UI refetches and carries on.
+- `GET /search` — exists on the backend, not used by this UI.
 
 All network calls live in `src/api.js`. Nothing else in the app calls `fetch`.
 
-## Out of scope for v1
+## Out of scope
 
 These are backend limitations, not oversights — noted here rather than worked
 around, per the brief:
 
-- **No document list or delete.** The backend has no `GET /documents` or
-  delete endpoint, so the chips under the input only reflect files uploaded
-  in the current browser session. Documents indexed earlier, or by someone
-  else, are still searchable but won't appear in that list.
 - **No conversation memory.** Each `/ask` call is independent; there's no
   conversation-history endpoint, so follow-up questions get no prior context.
 - **No authentication.**
@@ -74,11 +78,10 @@ around, per the brief:
 - **No markdown rendering.** The backend returns plain text replies; newlines
   are preserved, nothing is parsed as markdown.
 
-### v2 ideas (not built, just noted)
+### Later ideas (not built, just noted)
 
-- If a `GET /documents` endpoint is added later, replace the session-only
-  chip list with a real one and show documents indexed by anyone, not just
-  this browser tab.
 - Upload progress in this UI is an indeterminate indicator, since the backend
   doesn't report per-chunk embedding progress. A streaming or polling
   progress endpoint would let this become a real percentage.
+- Renaming a document — there's no endpoint; the path is re-upload under the
+  new name and delete the old one.
